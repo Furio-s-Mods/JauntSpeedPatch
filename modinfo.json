@@ -1,0 +1,15 @@
+{
+  "type": "code",
+  "modid": "jauntspeedpatch",
+  "name": "Jaunt Speed Patch",
+  "description": "Server-side speed patch for Jaunt mounts.",
+  "version": "1.0.3",
+  "side": "server",
+  "requiredOnClient": false,
+  "authors": [ "Furio" ],
+  "contributors": [ "AlteOgre" ],
+  "dependencies": {
+    "game": "1.22.3",
+    "jaunt": "*"
+  }
+}
