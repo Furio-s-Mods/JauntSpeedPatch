@@ -3,7 +3,7 @@
   "modid": "jauntspeedpatch",
   "name": "Jaunt Speed Patch",
   "description": "Server-side speed patch for Jaunt mounts.",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "side": "server",
   "requiredOnClient": false,
   "authors": [ "Furio" ],
