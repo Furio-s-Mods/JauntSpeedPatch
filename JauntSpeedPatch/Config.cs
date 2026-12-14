@@ -1,17 +1,31 @@
 using System.Collections.Generic;
+using ProtoBuf;
 
 namespace JauntSpeedPatch;
+
+[ProtoContract]
 public class MovementSettings
 {
+    [ProtoMember(1)]
     public float Walk { get; set; }
+
+    [ProtoMember(2)]
     public float Fly { get; set; }
 }
 
+[ProtoContract]
 public class JauntSpeedConfig
 {
+    [ProtoMember(1)]
     public float GlobalDefaultWalkMultiplier { get; set; }
+
+    [ProtoMember(2)]
     public float GlobalDefaultFlyMultiplier { get; set; }
+
+    [ProtoMember(3)]
     public Dictionary<string, MovementSettings> DomainDefaults { get; set; } = [];
+
+    [ProtoMember(4)]
     public Dictionary<string, MovementSettings> SpecificEntityOverrides { get; set; } = [];
 
     public static JauntSpeedConfig CreateDefaultConfig()
@@ -30,4 +44,11 @@ public class JauntSpeedConfig
             }
         };
     }
+}
+
+[ProtoContract]
+public class ConfigSyncPacket
+{
+    [ProtoMember(1)]
+    public JauntSpeedConfig Config { get; set; } = new();
 }

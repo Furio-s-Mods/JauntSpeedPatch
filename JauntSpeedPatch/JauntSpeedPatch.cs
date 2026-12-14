@@ -1,71 +1,130 @@
+using System;
+using System.Linq;
+using System.Reflection;
 using HarmonyLib;
+using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Server;
-using System.Reflection;
-using System;
 
 namespace JauntSpeedPatch;
+
 public class JauntSpeedSystem : ModSystem
 {
-    private int disposed = 0;
-    private Harmony harmony;
+    private int disposed;
+    private Harmony? harmony;
+    private ICoreServerAPI? sapi;
+    private ICoreClientAPI? capi;
+    private IServerNetworkChannel? serverChannel;
+    private IClientNetworkChannel? clientChannel;
+
     public const string ModName = "jauntspeedpatch";
+    public const string ChannelName = "jauntspeedpatch";
     public const string HarmonyId = $"com.furio.{ModName}";
     public const string TargetClassName = "Jaunt.Behaviors.EntityBehaviorJauntGait";
     public const string TargetMethodName = "Move";
 
-    public static JauntSpeedConfig Config { get; private set; }
+    public static JauntSpeedConfig Config { get; set; } = null!;
 
-    public override bool ShouldLoad(EnumAppSide side) => side == EnumAppSide.Server;
+    public override void Start(ICoreAPI api)
+    {
+        base.Start(api);
+        LoadOrCreateConfig(api);
+        TryApplyPatch(api);
+    }
 
     public override void StartServerSide(ICoreServerAPI api)
     {
         base.StartServerSide(api);
+        sapi = api;
+
+        serverChannel = api.Network
+            .RegisterChannel(ChannelName)
+            .RegisterMessageType<ConfigSyncPacket>();
+
+        api.Event.PlayerNowPlaying += OnPlayerNowPlaying;
+    }
+
+    public override void StartClientSide(ICoreClientAPI api)
+    {
+        base.StartClientSide(api);
+        capi = api;
+
+        clientChannel = api.Network
+            .RegisterChannel(ChannelName)
+            .RegisterMessageType<ConfigSyncPacket>()
+            .SetMessageHandler<ConfigSyncPacket>(OnReceiveConfigFromServer);
+    }
+
+    private void OnPlayerNowPlaying(IServerPlayer byPlayer)
+    {
+        if (Config == null || serverChannel == null) return;
+
+        serverChannel.SendPacket(new ConfigSyncPacket { Config = Config }, byPlayer);
+        // sapi?.Logger.Notification($"[{ModName}] Sent server config to {byPlayer.PlayerName}.");
+    }
+
+    private void OnReceiveConfigFromServer(ConfigSyncPacket packet)
+    {
+        if (packet?.Config == null) return;
+
+        Config = packet.Config;
+        // capi?.Logger.Notification($"[{ModName}] Received server config: GlobalWalk={Config.GlobalDefaultWalkMultiplier}, GlobalFly={Config.GlobalDefaultFlyMultiplier}");
+    }
+
+    private static void LoadOrCreateConfig(ICoreAPI api)
+    {
+        string fileName = $"{ModName}Config.json";
 
         try
         {
-            Config = api.LoadModConfig<JauntSpeedConfig>($"{ModName}Config.json");
-            if (Config == null)
+            JauntSpeedConfig? loaded = api.LoadModConfig<JauntSpeedConfig>(fileName);
+            if (loaded == null)
             {
                 Config = JauntSpeedConfig.CreateDefaultConfig();
-                api.StoreModConfig(Config, $"{ModName}Config.json");
-                api.Logger.Notification($"[{ModName}] Created fresh default configuration file.");
+                api.StoreModConfig(Config, fileName);
+            }
+            else
+            {
+                Config = loaded;
             }
         }
         catch (Exception ex)
         {
-            api.Logger.Error($"[{ModName}] Parsing error within configuration file. Resetting to internal defaults: {ex.Message}");
+            api.Logger.Error($"[{ModName}] Parsing error within configuration file. Resetting to defaults: {ex.Message}");
             Config = JauntSpeedConfig.CreateDefaultConfig();
         }
+    }
 
-        harmony = new Harmony(HarmonyId);
-
+    private void TryApplyPatch(ICoreAPI api)
+    {
         try
         {
-            Type targetType = Type.GetType($"{TargetClassName}, jaunt");
+            Type? targetType = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(a => a.GetType(TargetClassName, throwOnError: false))
+                .FirstOrDefault(t => t != null);
 
             if (targetType == null)
             {
-                api.Logger.Warning($"[{ModName}] Jaunt assembly not found. Skipping speed patch.");
+                api.Logger.Warning($"[{ModName}] Could not find '{TargetClassName}' in any loaded assembly on {api.Side}.");
                 return;
             }
 
-            MethodInfo originalMethod = AccessTools.Method(targetType, TargetMethodName);
-
+            MethodInfo? originalMethod = AccessTools.Method(targetType, TargetMethodName, [typeof(float)]);
             if (originalMethod == null)
             {
-                api.Logger.Error($"[{ModName}] Could not find the target method ({TargetMethodName}) in Jaunt to patch!");
+                api.Logger.Error($"[{ModName}] Could not find {TargetClassName}.{TargetMethodName}(float) on {api.Side}.");
                 return;
             }
 
-            MethodInfo postfixMethod = AccessTools.Method(typeof(JauntMovePatch), nameof(JauntMovePatch.Postfix));
+            harmony ??= new Harmony($"{HarmonyId}.{api.Side}");
+            MethodInfo? postfixMethod = AccessTools.Method(typeof(JauntMovePatch), nameof(JauntMovePatch.Postfix));
             harmony.Patch(originalMethod, postfix: new HarmonyMethod(postfixMethod));
-            
-            api.Logger.Notification($"[{ModName}] Successfully applied patch to Jaunt riding gaits.");
+
+            api.Logger.Notification($"[{ModName}] Successfully patched {TargetClassName}.{TargetMethodName} on {api.Side}.");
         }
         catch (Exception ex)
         {
-            api.Logger.Error($"[{ModName}] Failed to apply patch: {ex.Message}");
+            api.Logger.Error($"[{ModName}] Failed to apply patch on {api.Side}: {ex}");
         }
     }
 
@@ -73,7 +132,13 @@ public class JauntSpeedSystem : ModSystem
     {
         if (System.Threading.Interlocked.Exchange(ref disposed, 1) == 1) return;
 
-        harmony?.UnpatchAll(HarmonyId);
+        if (sapi != null)
+        {
+            sapi.Event.PlayerNowPlaying -= OnPlayerNowPlaying;
+        }
+
+        harmony?.UnpatchAll($"{HarmonyId}.Client");
+        harmony?.UnpatchAll($"{HarmonyId}.Server");
         harmony = null;
 
         base.Dispose();

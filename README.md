@@ -1,15 +1,15 @@
 # JauntSpeedPatch
 
-A server-only utility mod for **Vintage Story (v1.22 / .NET 10)**. 
+A utility mod for **Vintage Story (v1.22 / .NET 10)**.
 
-This mod dynamically hooks into the **Jaunt** mod's gait calculation mechanics using Harmony patches to seamlessly balance and throttle riding entity velocities (such as **Equus** horses) directly on the server-side, with zero client-side footprint.
+This mod dynamically hooks into the **Jaunt** mod's gait movement calculation (`EntityBehaviorJauntGait.Move`) using Harmony to scale ground, swimming, and flight speeds (`WalkVector` and `FlyVector`) with configurable multipliers.
 
 ## Features
 
-* **Server-Only Execution:** Clients do not need to download or install this mod; all physics calculations are handled on the server.
-* **Zero Tick Overhead:** Uses optimized Harmony field injection (`___eagent`), avoiding costly runtime reflection operations on entity movement frames.
+* **Universal Client & Server Support:** Runs on both sides (`"side": "Universal"` in `modinfo.json`) so ridden mount movement (which executes on the controlling client) and unmounted/AI gait movement (which executes on the server) are both patched.
+* **Server-Authoritative Config Sync:** On multiplayer servers, the server sends its active `JauntSpeedConfig` to joining players via a network channel so clients follow the server's speed settings.
 * **Hierarchical Cascading Config:** Implements a strict fallback prioritization matrix (Specific Entity Override ➔ Domain Default Mapping ➔ Global Fallback Settings).
-* **Startup Logging:** Diagnostics automatically log individual entity codes exactly once upon discovery to assist server owners in mapping configurations.
+* **First-Seen Diagnostics:** Logs each unique `Side:EntityCode` combination once when movement is patched to help server owners and modpack creators identify entity codes.
 
 ---
 

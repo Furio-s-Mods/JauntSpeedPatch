@@ -1,56 +1,71 @@
-using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 
 namespace JauntSpeedPatch;
+
 public static class JauntMovePatch
 {
-    // A HashSet stores unique values. It will track which entity codes have already been logged.
+    // Tracks unique "${side}:${fullCode}" pairs so each entity code logs once per side.
     private static readonly HashSet<string> loggedEntities = [];
 
-    // Harmony automatically injects fields from the parent instance using the three underscores (___eagent) prefix.
+    // Harmony injects instance fields using the ___ prefix (eagent on EntityBehaviorGait/EntityBehaviorJauntGait).
     public static void Postfix(EntityAgent ___eagent)
     {
-        if (___eagent?.Code == null || JauntSpeedSystem.Config == null) return;
+        if (___eagent?.Code == null || ___eagent.Controls == null || JauntSpeedSystem.Config == null) return;
 
-        string fullCode = ___eagent.Code.ToString(); 
-        string domain = ___eagent.Code.Domain;       
+        string fullCode = ___eagent.Code.ToString();
+        string domain = ___eagent.Code.Domain;
+        EnumAppSide side = ___eagent.Api?.Side ?? EnumAppSide.Universal;
 
         float targetWalkMult = JauntSpeedSystem.Config.GlobalDefaultWalkMultiplier;
         float targetFlyMult = JauntSpeedSystem.Config.GlobalDefaultFlyMultiplier;
-        // string matchSource = "Global Fallback";
+        string matchSource = "Global";
 
-        if (JauntSpeedSystem.Config.SpecificEntityOverrides != null && 
-            JauntSpeedSystem.Config.SpecificEntityOverrides.TryGetValue(fullCode, out var specificSettings))
+        if (JauntSpeedSystem.Config.SpecificEntityOverrides != null &&
+            JauntSpeedSystem.Config.SpecificEntityOverrides.TryGetValue(fullCode, out MovementSettings? specificSettings) &&
+            specificSettings != null)
         {
             targetWalkMult = specificSettings.Walk;
             targetFlyMult = specificSettings.Fly;
-            // matchSource = "Specific Entity Override";
+            matchSource = "SpecificOverride";
         }
-        else if (JauntSpeedSystem.Config.DomainDefaults != null && 
-                    JauntSpeedSystem.Config.DomainDefaults.TryGetValue(domain, out var domainSettings))
+        else if (JauntSpeedSystem.Config.DomainDefaults != null &&
+                 JauntSpeedSystem.Config.DomainDefaults.TryGetValue(domain, out MovementSettings? domainSettings) &&
+                 domainSettings != null)
         {
             targetWalkMult = domainSettings.Walk;
             targetFlyMult = domainSettings.Fly;
-            // matchSource = "Domain Default Mapping";
+            matchSource = "DomainDefault";
         }
 
-        // This guarantees each distinct horse variant prints EXACTLY ONCE per server execution.
-        if (loggedEntities.Add(fullCode))
+        bool shouldLog;
+        lock (loggedEntities)
         {
-            // JauntSpeedSystem.ModLogger.Notification($"[{JauntSpeedSystem.ModName}] Tracking entity: {fullCode} | Source: {matchSource} | Walk Mult: {targetWalkMult} | Fly Mult: {targetFlyMult}");
+            shouldLog = loggedEntities.Add($"{side}:{fullCode}");
         }
 
-        ___eagent.Controls.WalkVector.Mul(targetWalkMult);
-
-        if (___eagent.Controls.IsFlying)
+        if (shouldLog)
         {
-            ___eagent.Controls.FlyVector.Set(___eagent.Controls.WalkVector);
-            
-            if (MathF.Abs(targetWalkMult - targetFlyMult) > 0.001f && targetWalkMult > 0f)
-            {
-                ___eagent.Controls.FlyVector.Mul(targetFlyMult / targetWalkMult);
-            }
+            // ___eagent.Api?.Logger.Notification(
+            //     $"[{JauntSpeedSystem.ModName}] Postfix hit on {side} | Entity={fullCode} | Source={matchSource} | Walk={targetWalkMult} | Fly={targetFlyMult}");
+        }
+
+        var controls = ___eagent.Controls;
+
+        if (controls.IsFlying)
+        {
+            controls.FlyVector.Mul(targetFlyMult);
+            controls.WalkVector.Mul(targetWalkMult);
+            return;
+        }
+
+        controls.WalkVector.Mul(targetWalkMult);
+
+        if (___eagent.Swimming)
+        {
+            double swimY = controls.FlyVector.Y;
+            controls.FlyVector.Set(controls.WalkVector);
+            controls.FlyVector.Y = swimY;
         }
     }
 }
